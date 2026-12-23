@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dziennik XAU/USD · MT5 Tick Auto</title>
+<meta name="theme-color" content="#09090a">
+<style>
+:root{--ga:.134;--bl:22px;--g:#5bbf8f;--r:#d96b66;--au:#bfa670;--au2:#d8c28f;--tx:#e9e4d8;--m:rgba(233,228,216,.55);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.5 -apple-system,"SF Pro Text","Segoe UI",system-ui,sans-serif;color:var(--tx);background:radial-gradient(900px 500px at 12% -10%,rgba(191,166,112,.13),transparent 62%),#09090a;padding:86px 12px 96px;min-height:100vh;font-variant-numeric:tabular-nums}
+header{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:rgba(9,9,10,.88);backdrop-filter:blur(18px);border-bottom:1px solid rgba(191,166,112,.16)}
+h1{font:500 20px Georgia,serif;color:var(--au2)}
+main{max-width:960px;margin:0 auto}
+.c,.k{background:rgba(255,255,255,.06);border:1px solid rgba(191,166,112,.18);border-radius:16px;padding:16px;margin-bottom:12px}
+.t{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--au);margin-bottom:10px}
+.ks{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.k{padding:12px;margin-bottom:0}.k b{display:block;font:500 20px Georgia,serif}.k span{font-size:10.5px;text-transform:uppercase;color:var(--m)}
+.pos{color:var(--g)}.neg{color:var(--r)}.mu{color:var(--m)}.s{font-size:13px}
+.b{border:0;background:linear-gradient(135deg,#d8c28f,#bfa670);color:#14110a;border-radius:10px;padding:9px 14px;font:600 13.5px inherit;cursor:pointer}
+.b.g{background:transparent;color:var(--au2);box-shadow:inset 0 0 0 1px rgba(191,166,112,.45)}
+input,select,textarea{background:rgba(0,0,0,.35);border:1px solid rgba(191,166,112,.28);color:var(--tx);border-radius:10px;padding:9px 10px;font:inherit;width:100%}
+textarea{min-height:140px;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
+label{display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--m);margin:10px 0 4px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.seg{display:flex;gap:4px}.seg button{flex:1;padding:8px 6px;border-radius:10px;border:1px solid rgba(191,166,112,.22);background:rgba(255,255,255,.04);color:var(--tx);cursor:pointer;font:inherit}
+.seg button.on{background:rgba(191,166,112,.22);color:var(--au2);border-color:rgba(191,166,112,.75);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 6px;text-align:right;border-bottom:1px solid rgba(191,166,112,.14);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--m);font-size:10.5px;text-transform:uppercase}
+.bd{display:inline-block;padding:1px 8px;border-radius:10px;border:1px solid rgba(191,166,112,.35);font-size:11px;color:var(--au2)}
+.bd.TP{border-color:var(--g);color:var(--g)}.bd.SL{border-color:var(--r);color:var(--r)}
+nav{position:fixed;left:12px;right:12px;bottom:12px;z-index:6;display:flex;gap:4px;padding:4px;border-radius:14px;max-width:520px;margin:0 auto;background:rgba(14,14,15,.92);border:1px solid rgba(191,166,112,.22)}
+nav button{flex:1;border:0;background:none;color:var(--m);padding:10px 4px;border-radius:10px;font:12.5px inherit;cursor:pointer}
+nav button.on{background:rgba(191,166,112,.18);color:var(--au2);font-weight:600}
+.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>XAU/USD · Dziennik Tickowy (MT5)</h1>
+  <div style="display:flex;gap:6px">
+    <button class="b g" onclick="exportJson()">Kopia JSON</button>
+    <button class="b" onclick="go('tick')">+ Import ticków</button>
+  </div>
+</header>
+<main id="app"></main>
+<nav>
+  <button id="n-tick" class="on" onclick="go('tick')">Ticki MT5 &amp; OB</button>
+  <button id="n-j" onclick="go('j')">Dziennik</button>
+  <button id="n-s" onclick="go('s')">Statystyki</button>
+</nav>
+
+<script>
+const K = 'xau-lite-v1';
+const TICKS_K = 'xau-ticks-raw-v1';
+const $=s=>document.querySelector(s);
+const p2=n=>String(n).padStart(2,'0');
+const uid=()=>Math.random().toString(36).slice(2,9);
+const f2=v=>(v>0.004?'+':'')+(+v).toFixed(2);
+const cls=v=>v>0.004?'pos':v<-0.004?'neg':'';
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+
+let S = load();
+let tab = 'tick';
+let parsedTicks = [];
+let simDir = 'Long';
+let simRes = null;
+
+function load(){
+  try{
+    const d = JSON.parse(localStorage.getItem(K));
+    if(d && Array.isArray(d.trades)) return d;
+  }catch(e){}
+  return {trades:[], days:{}, meta:{}};
+}
+function save(){ localStorage.setItem(K, JSON.stringify(S)); }
+
+function lastSundayUtc(year, monthIndex){
+  const d = new Date(Date.UTC(year, monthIndex+1, 0));
+  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+  return Date.UTC(year, monthIndex, d.getUTCDate(), 1, 0, 0);
+}
+function isEuDst(dt){
+  const y = dt.getUTCFullYear();
+  const s = lastSundayUtc(y, 2);
+  const e = lastSundayUtc(y, 9);
+  const t = dt.getTime();
+  return t >= s && t < e;
+}
+function parseMt5ToUtc(dateStr, timeStr, mode){
+  let s = (timeStr ? (dateStr + ' ' + timeStr) : dateStr).trim().replace(/\./g,'-').replace('T',' ');
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\.(\d+))?/);
+  if(!m) return null;
+  const [y,mo,d] = m[1].split('-').map(Number);
+  const [hh,mm,ss] = m[2].split(':').map(Number);
+  const ms = Number((m[3]||'0').slice(0,3).padEnd(3,'0'));
+  if(mode === 'fixed_p2') return Date.UTC(y, mo-1, d, hh-2, mm, ss, ms);
+  const approx = Date.UTC(y, mo-1, d, hh, mm, ss, ms);
+  const off = isEuDst(new Date(approx)) ? 3 : 2;
+  return Date.UTC(y, mo-1, d, hh-off, mm, ss, ms);
+}
+function toWarsaw(utcMs){
+  const parts = new Intl.DateTimeFormat('sv-SE',{
+    timeZone:'Europe/Warsaw',
+    year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit'
+  }).formatToParts(new Date(utcMs));
+  const o = Object.fromEntries(parts.map(p=>[p.type,p.value]));
+  return {date:`${o.year}-${o.month}-${o.day}`, time:`${o.hour}:${o.minute}`, full:`${o.year}-${o.month}-${o.day} ${o.hour}:${o.minute}:${o.second}`};
+}
+
+function parseTicksText(raw, mode){
+  const lines = raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const out = [];
+  for(const line of lines){
+    if(/^(date|<date>|time|timestamp)/i.test(line)) continue;
+    const cols = line.split(/\t|;|,/).map(c=>c.trim()).filter(Boolean);
+    if(cols.length < 2) continue;
+    let utcMs = null, idx = 1;
+    if(/^\d{4}[.-]\d{2}[.-]\d{2}$/.test(cols[0]) && /^\d{2}:\d{2}/.test(cols[1])){
+      utcMs = parseMt5ToUtc(cols[0], cols[1], mode);
+      idx = 2;
+    } else {
+      utcMs = parseMt5ToUtc(cols[0], null, mode);
+      idx = 1;
+    }
+    if(utcMs === null) continue;
+    const nums = cols.slice(idx).map(Number).filter(n=>Number.isFinite(n));
+    if(!nums.length) continue;
+    const bid = nums[0];
+    const ask = (nums.length >= 2 && Math.abs(nums[1]-bid) < 25) ? nums[1] : bid;
+    out.push({utcMs, bid, ask, mid:(bid+ask)/2, pl:toWarsaw(utcMs)});
+  }
+  return out.sort((a,b)=>a.utcMs - b.utcMs);
+}
+
+function simulateOB(ticks, cfg){
+  const {dir, obHigh, obLow, entryPct, slMult, targetRR, startIdx} = cfg;
+  const W = Math.abs(obHigh - obLow);
+  if(!(W > 0) || !ticks.length) return null;
+  const isLong = dir === 'Long';
+  // 0% = zewnetrzna krawedz OB (obLow dla Long, obHigh dla Short), 100% = wewnetrzna
+  const entry = isLong ? obLow + W*(entryPct/100) : obHigh - W*(entryPct/100);
+  const sl = isLong ? obLow - W*slMult : obHigh + W*slMult;
+  const risk = Math.abs(entry - sl);
+  const tp = isLong ? entry + risk*targetRR : entry - risk*targetRR;
+
+  let fillIdx = -1, closestGap = Infinity;
+  for(let i = startIdx; i < ticks.length; i++){
+    const px = isLong ? ticks[i].ask : ticks[i].bid;
+    const gap = isLong ? (px - entry) : (entry - px);
+    if(gap < closestGap) closestGap = gap;
+    if(isLong ? (ticks[i].ask <= entry) : (ticks[i].bid >= entry)){
+      fillIdx = i;
+      break;
+    }
+  }
+
+  if(fillIdx === -1){
+    let nfToTp = false;
+    for(let i = startIdx; i < ticks.length; i++){
+      const px = isLong ? ticks[i].bid : ticks[i].ask;
+      if(isLong ? px >= tp : px <= tp){ nfToTp = true; break; }
+    }
+    return {
+      res:'NF', dir, entry:+entry.toFixed(2), sl:+sl.toFixed(2), tp:+tp.toFixed(2),
+      risk:+risk.toFixed(2), rr:+targetRR.toFixed(2), obW:+W.toFixed(2),
+      ep:entryPct, so:slMult, gap:+Math.max(0,closestGap).toFixed(2),
+      nfTP:nfToTp?'tak':'nie', date:ticks[startIdx].pl.date, time:ticks[startIdx].pl.time,
+      mfe:'', mae:'', mfeBe:'', dur:'', bsl:'', slTP:''
+    };
+  }
+
+  let mfe = 0, mae = 0, mfeBeforeBe = 0, returnedToEntry = false;
+  let exitIdx = -1, res = 'BE';
+  for(let i = fillIdx; i < ticks.length; i++){
+    const px = isLong ? ticks[i].bid : ticks[i].ask;
+    const fav = isLong ? (px - entry) : (entry - px);
+    const adv = isLong ? (entry - px) : (px - entry);
+    if(fav > mfe) mfe = fav;
+    if(!returnedToEntry && fav > mfeBeforeBe) mfeBeforeBe = fav;
+    if(mfe > 0.1*risk && fav <= 0) returnedToEntry = true;
+    if(adv > mae) mae = adv;
+
+    if(isLong ? (px <= sl) : (px >= sl)){
+      exitIdx = i; res = 'SL'; break;
+    }
+    if(isLong ? (px >= tp) : (px <= tp)){
+      exitIdx = i; res = 'TP'; break;
+    }
+  }
+
+  let bsl = 0, slTP = 'nie';
+  if(res === 'SL' && exitIdx >= 0){
+    for(let i = exitIdx; i < ticks.length; i++){
+      const px = isLong ? ticks[i].bid : ticks[i].ask;
+      const beyond = isLong ? (sl - px) : (px - sl);
+      if(beyond > bsl) bsl = beyond;
+      if(isLong ? (px >= tp) : (px <= tp)){ slTP = 'tak'; break; }
+    }
+  }
+  const endIdx = exitIdx >= 0 ? exitIdx : ticks.length-1;
+  const durMin = Math.max(0, Math.round((ticks[endIdx].utcMs - ticks[fillIdx].utcMs)/60000));
+
+  return {
+    res, dir, entry:+entry.toFixed(2), sl:+sl.toFixed(2), tp:+tp.toFixed(2),
+    risk:+risk.toFixed(2), rr:+targetRR.toFixed(2), obW:+W.toFixed(2),
+    ep:entryPct, so:slMult,
+    date:ticks[fillIdx].pl.date, time:ticks[fillIdx].pl.time,
+    mfe:+mfe.toFixed(2), mae:+mae.toFixed(2),
+    mfeBe:+mfeBeforeBe.toFixed(2), dur:durMin,
+    bsl:res==='SL'?+bsl.toFixed(2):'', slTP:res==='SL'?slTP:'',
+    gap:'', nfTP:''
+  };
+}
+
+function go(t){
+  tab = t;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('on'));
+  $('#n-'+t).classList.add('on');
+  render();
+}
+
+function render(){
+  if(tab === 'tick') rTick();
+  else if(tab === 'j') rJ();
+  else rS();
+}
+
+function rTick(){
+  const rawSaved = localStorage.getItem(TICKS_K) || '';
+  $('#app').innerHTML = `
+  <div class="c">
+    <div class="t">1. Wklej ticki z MT5 (automatyczna konwersja na czas polski)</div>
+    <div class="g2">
+      <div>
+        <label>Strefa czasu źródłowego MT5</label>
+        <select id="tzMode">
+          <option value="mt5_dst">MT5 EET/EEST (UTC+2 zima / UTC+3 lato → PL)</option>
+          <option value="fixed_p2">Sztywne GMT+2 (bez DST → PL)</option>
+        </select>
+      </div>
+      <div style="display:flex;align-items:flex-end">
+        <button class="b" style="width:100%" onclick="doParseTicks()">Wczytaj i przelicz ticki</button>
+      </div>
+    </div>
+    <label>Surowe dane z MT5 (CSV/TSV: Data, Czas, Bid, Ask)</label>
+    <textarea id="rawTicks" placeholder="2026.12.22 08:00:01.100&#9;2650.10&#9;2650.30&#10;2026.12.22 08:05:12.400&#9;2652.40&#9;2652.60">${rawSaved}</textarea>
+    <p class="s mu" style="margin-top:6px">Wczytanych ticków: <b id="tickCnt">${parsedTicks.length}</b> ${parsedTicks.length?`(${parsedTicks[0].pl.full} → ${parsedTicks[parsedTicks.length-1].pl.full} PL)`:''}</p>
+  </div>
+
+  <div class="c">
+    <div class="t">2. Parametry Order Blocka i symulacja wejścia</div>
+    <label>Kierunek</label>
+    <div class="seg">
+      <button id="dL" class="${simDir==='Long'?'on':''}" onclick="simDir='Long';rTick()">Long</button>
+      <button id="dS" class="${simDir==='Short'?'on':''}" onclick="simDir='Short';rTick()">Short</button>
+    </div>
+    <div class="g3">
+      <div><label>OB High ($)</label><input id="obH" type="number" step="0.01" placeholder="np. 2655.00"></div>
+      <div><label>OB Low ($)</label><input id="obL" type="number" step="0.01" placeholder="np. 2650.00"></div>
+      <div><label>Entry (% w OB)</label><input id="ep" type="number" step="5" value="25"></div>
+      <div><label>SL (× szer. OB)</label><input id="so" type="number" step="0.05" value="0.20"></div>
+      <div><label>Docelowe RR</label><input id="rr" type="number" step="0.1" value="2.5"></div>
+    </div>
+    <div class="g2" style="margin-top:6px">
+      <div><label>Sentyment (ręczny)</label><select id="sent"><option value="Bullish">Bullish</option><option value="Bearish">Bearish</option><option value="Neutralny">Neutralny</option></select></div>
+      <div><label>Typ OB (ręczny)</label><select id="obType"><option value="Internal OB">Internal OB</option><option value="External OB">External OB</option></select></div>
+    </div>
+    <div class="row" style="margin-top:12px;justify-content:flex-start">
+      <button class="b" onclick="runSim()">Przelicz z ticków</button>
+      <button class="b g" onclick="saveSimToJournal()">Zapisz wynik do Dziennika</button>
+    </div>
+  </div>
+
+  <div id="simOut"></div>`;
+  if(simRes) renderSimOut();
+}
+
+function doParseTicks(){
+  const raw = $('#rawTicks').value;
+  localStorage.setItem(TICKS_K, raw);
+  parsedTicks = parseTicksText(raw, $('#tzMode').value);
+  $('#tickCnt').textContent = parsedTicks.length;
+  alert('Wczytano ' + parsedTicks.length + ' ticków (przeliczono na czas polski).');
+  rTick();
+}
+
+function runSim(){
+  if(!parsedTicks.length){
+    const raw = $('#rawTicks').value;
+    if(raw.trim()){ parsedTicks = parseTicksText(raw, $('#tzMode').value); }
+  }
+  if(!parsedTicks.length){ alert('Najpierw wklej i wczytaj ticki z MT5.'); return; }
+  const obHigh = +$('#obH').value, obLow = +$('#obL').value;
+  if(!(obHigh > obLow)){ alert('OB High musi być większe niż OB Low.'); return; }
+  const cfg = {
+    dir: simDir, obHigh, obLow,
+    entryPct: +$('#ep').value,
+    slMult: +$('#so').value,
+    targetRR: +$('#rr').value,
+    startIdx: 0
+  };
+  simRes = simulateOB(parsedTicks, cfg);
+  renderSimOut();
+}
+
+function renderSimOut(){
+  if(!simRes) return;
+  const r = simRes;
+  const rVal = r.res==='TP' ? r.rr : r.res==='SL' ? -1 : 0;
+  // Siatka porownawcza Entry % x RR
+  const obHigh = +($('#obH')?.value||0), obLow = +($('#obL')?.value||0);
+  let gridHtml = '';
+  if(obHigh > obLow && parsedTicks.length){
+    const eps = [0, 25, 50, 75];
+    const rrs = [1.5, 2, 2.5, 3, 4];
+    const so = +($('#so')?.value||0.2);
+    gridHtml = `<div class="t" style="margin-top:14px">Siatka testowa: Entry % × RR (SL ${so}×OB)</div>
+    <div class="wrap"><table><tr><th>Entry % \ RR</th>${rrs.map(x=>`<th>1:${x}</th>`).join('')}</tr>` +
+    eps.map(ep=>{
+      return `<tr><td><b>${ep}%</b></td>` + rrs.map(trr=>{
+        const s = simulateOB(parsedTicks, {dir:simDir, obHigh, obLow, entryPct:ep, slMult:so, targetRR:trr, startIdx:0});
+        if(!s) return '<td>–</td>';
+        const v = s.res==='TP' ? `+${trr}R` : s.res==='SL' ? '-1R' : 'NF';
+        const c = s.res==='TP' ? 'pos' : s.res==='SL' ? 'neg' : 'mu';
+        return `<td class="${c}"><b>${v}</b></td>`;
+      }).join('') + '</tr>';
+    }).join('') + `</table></div>`;
+  }
+
+  $('#simOut').innerHTML = `
+  <div class="c">
+    <div class="row"><span class="t" style="margin:0">Wynik wyliczony automatycznie z ticków</span><span class="bd ${r.res}">${r.res} (${r.res==='NF'?'nie wypełniono':f2(rVal)+'R'})</span></div>
+    <div class="ks" style="margin-top:10px">
+      <div class="k"><b>${r.date} ${r.time}</b><span>Czas PL</span></div>
+      <div class="k"><b>${r.entry}</b><span>Entry (${r.ep}% OB)</span></div>
+      <div class="k"><b>${r.sl}</b><span>SL (${r.so}×OB)</span></div>
+      <div class="k"><b>${r.tp}</b><span>TP (1:${r.rr})</span></div>
+      <div class="k"><b>${r.mfe!==''?r.mfe+'$':'–'}</b><span>MFE</span></div>
+      <div class="k"><b>${r.mae!==''?r.mae+'$':'–'}</b><span>MAE</span></div>
+      <div class="k"><b>${r.dur!==''?r.dur+' min':'–'}</b><span>Czas trwania</span></div>
+    </div>
+    ${gridHtml}
+  </div>`;
+}
+
+function saveSimToJournal(){
+  if(!simRes){ alert('Najpierw kliknij „Przelicz z ticków”.'); return; }
+  const t = {
+    id: uid(),
+    date: simRes.date,
+    time: simRes.time,
+    dir: simRes.dir,
+    entry: simRes.entry,
+    sl: simRes.sl,
+    tp: simRes.tp,
+    res: simRes.res,
+    mfe: simRes.mfe,
+    mfeBe: simRes.mfeBe,
+    mae: simRes.mae,
+    dur: simRes.dur,
+    ep: simRes.ep,
+    so: simRes.so,
+    bsl: simRes.bsl,
+    slTP: simRes.slTP,
+    gap: simRes.gap,
+    nfTP: simRes.nfTP,
+    sent: $('#sent')?.value || '',
+    ob: $('#obType')?.value || 'Internal OB',
+    strat: 'OB',
+    rules: []
+  };
+  S.trades.push(t);
+  save();
+  alert('Zapisano trade do Dziennika (' + t.res + ').');
+  go('j');
+}
+
+function rJ(){
+  const list = [...S.trades].sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+  const rows = list.map(t=>{
+    const rk = Math.abs(t.entry - t.sl);
+    const rr = rk ? Math.abs(t.tp - t.entry)/rk : 0;
+    const rVal = t.res==='TP' ? rr : t.res==='SL' ? -1 : 0;
+    return `<div class="c row">
+      <div><b>${t.date} ${t.time||''}</b> · <b>${t.dir}</b> <span class="bd ${t.res}">${t.res}</span><br>
+      <span class="s mu">Entry ${t.entry} (${t.ep}%) · SL ${t.sl} (${t.so}×OB) · TP ${t.tp} · MFE ${t.mfe||'-'}$ · MAE ${t.mae||'-'}$ · ${t.dur||'-'} min</span></div>
+      <div style="text-align:right"><b class="${cls(rVal)}" style="font:500 19px Georgia,serif">${f2(rVal)}R</b><br>
+      <button class="b g" style="padding:3px 8px;font-size:11px;margin-top:4px" onclick="delTrade('${t.id}')">Usuń</button></div>
+    </div>`;
+  }).join('');
+  $('#app').innerHTML = list.length ? rows : '<div class="c mu">Brak zapisanych tradów. Przejdź do zakładki „Ticki MT5 & OB”.</div>';
+}
+
+function delTrade(id){
+  S.trades = S.trades.filter(t=>t.id !== id);
+  save();
+  render();
+}
+
+function rS(){
+  const closed = S.trades.filter(t=>t.res!=='NF');
+  const rs = closed.map(t=>{
+    const rk = Math.abs(t.entry - t.sl);
+    const rr = rk ? Math.abs(t.tp - t.entry)/rk : 0;
+    return t.res==='TP' ? rr : t.res==='SL' ? -1 : 0;
+  });
+  const w = rs.filter(r=>r>0).length;
+  const l = rs.filter(r=>r<0).length;
+  const sum = rs.reduce((a,b)=>a+b,0);
+  const wr = (w+l) ? Math.round(w/(w+l)*100) : 0;
+  $('#app').innerHTML = `
+  <div class="ks">
+    <div class="k"><b>${S.trades.length}</b><span>Wszystkie zlecenia</span></div>
+    <div class="k"><b>${closed.length}</b><span>Zamknięte (TP/SL)</span></div>
+    <div class="k"><b>${wr}%</b><span>Winrate</span></div>
+    <div class="k"><b class="${cls(sum)}">${f2(sum)}R</b><span>Suma R</span></div>
+    <div class="k"><b>${closed.length?f2(sum/closed.length):'0.00'}R</b><span>EV / trade</span></div>
+  </div>
+  <div class="c mu s">Wszystkie dane w tym pliku korzystają z tego samego klucza <code>localStorage ('xau-lite-v1')</code>, co Twój główny dziennik — możesz wyeksportować je przyciskiem <b>Kopia JSON</b> i wczytać w pełnej wersji.</div>`;
+}
+
+function exportJson(){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], {type:'application/json'}));
+  a.download = 'dziennik-xau-ticki.json';
+  a.click();
+}
+
+render();
+</script>
+</body>
+</html>
